@@ -2,14 +2,18 @@
  * Crypto Glance — glanceable crypto digest for Even Realities G2 glasses.
  *
  * Heads Up hackathon (DoraHacks), Crypto & DeFi track.
- * One 576x288 text container; tap cycles through 4 screens, double-tap exits.
+ * One 576x288 text container; tap cycles through 5 screens, double-tap exits.
  * All data is REAL live data from free public APIs (no keys, read-only):
  *   - Prices + top movers: Kraken via ccxt (CoinGecko public API as fallback)
  *   - Fear & Greed: Alternative.me public API
  *   - US spot BTC ETF daily net flow: Farside Investors (farside.co.uk/btc)
+ *   - Market totals + CMC top gainers: CoinMarketCap Pro API (NEW, Dec 2026,
+ *     "Build with CMC" hackathon, Data and Visualisation track — key injected
+ *     at build time via VITE_CMC_API_KEY, never committed; see src/cmc-source.ts)
  * If a source fails, the screen shows "unavailable" — never invented data.
  */
 import { fetchKrakenMovers, fetchKrakenPrices } from './ccxt-source.js'
+import { fetchCMCOverview, isCMCConfigured } from './cmc-source.js'
 import {
   waitForEvenAppBridge,
   TextContainerProperty,
@@ -36,6 +40,10 @@ interface MarketData {
   etfFlowUsdM: number | null // latest trading day total net flow, USD millions
   etfDate: string | null // e.g. "25 Nov 2026"
   movers: Mover[]
+  cmcTotalMcapUsd: number | null // CoinMarketCap total market cap, USD
+  cmcBtcDominance: number | null // CoinMarketCap BTC dominance, %
+  cmcGainers: Mover[] // CoinMarketCap top gainers, 24h
+  cmcConfigured: boolean // true when a CMC key was injected at build time
   updatedAt: Date | null
   failedSources: string[]
 }
@@ -50,6 +58,10 @@ const EMPTY_DATA: MarketData = {
   etfFlowUsdM: null,
   etfDate: null,
   movers: [],
+  cmcTotalMcapUsd: null,
+  cmcBtcDominance: null,
+  cmcGainers: [],
+  cmcConfigured: false,
   updatedAt: null,
   failedSources: [],
 }
@@ -235,9 +247,29 @@ async function fetchEtfFlow(data: MarketData): Promise<void> {
   }
 }
 
+async function fetchCMC(data: MarketData): Promise<void> {
+  data.cmcConfigured = isCMCConfigured()
+  if (!data.cmcConfigured) {
+    // No key injected at build time: the CMC screen says so honestly
+    // instead of failing. Key setup is documented in src/cmc-source.ts.
+    console.log('[crypto-glance] CMC key not configured (set VITE_CMC_API_KEY at build time)')
+    return
+  }
+  try {
+    const overview = await fetchCMCOverview(EXCLUDED_SYMBOLS)
+    data.cmcTotalMcapUsd = overview.totalMarketCapUsd
+    data.cmcBtcDominance = overview.btcDominance
+    data.cmcGainers = overview.gainers
+    console.log('[crypto-glance] cmc overview via CoinMarketCap')
+  } catch (err) {
+    console.warn('[crypto-glance] CoinMarketCap failed:', err)
+    data.failedSources.push('cmc')
+  }
+}
+
 async function refreshAll(): Promise<MarketData> {
-  const data: MarketData = { ...EMPTY_DATA, movers: [], failedSources: [] }
-  await Promise.all([fetchPrices(data), fetchFearGreed(data), fetchMovers(data), fetchEtfFlow(data)])
+  const data: MarketData = { ...EMPTY_DATA, movers: [], cmcGainers: [], failedSources: [] }
+  await Promise.all([fetchPrices(data), fetchFearGreed(data), fetchMovers(data), fetchEtfFlow(data), fetchCMC(data)])
   data.updatedAt = new Date()
   return data
 }
@@ -261,6 +293,18 @@ function fmtFlow(v: number | null): string {
   return `${sign}$${Math.abs(Math.round(v))}M`
 }
 
+function fmtMcap(v: number | null): string {
+  if (v === null) return '--'
+  if (v >= 1e12) return `$${(v / 1e12).toFixed(2)}T`
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(1)}B`
+  return `$${Math.round(v).toLocaleString('en-US')}`
+}
+
+function fmtDominance(v: number | null): string {
+  if (v === null) return '--'
+  return `${v.toFixed(1)}%`
+}
+
 function fmtTime(d: Date | null): string {
   if (!d) return '--:--'
   const hh = String(d.getHours()).padStart(2, '0')
@@ -270,7 +314,7 @@ function fmtTime(d: Date | null): string {
 
 // ---------------------------------------------------------------- screens
 
-const SCREEN_COUNT = 4
+const SCREEN_COUNT = 5
 
 function renderScreen(index: number, data: MarketData): string {
   const updated = fmtTime(data.updatedAt)
@@ -281,7 +325,7 @@ function renderScreen(index: number, data: MarketData): string {
         `ETH  ${fmtPrice(data.ethPrice)}  ${fmtChange(data.ethChange24h)}`,
         '',
         'Prices - 24h change',
-        `Updated ${updated}  1/4`,
+        `Updated ${updated}  1/5`,
         'Tap: next screen',
       ].join('\n')
     case 1: {
@@ -292,7 +336,7 @@ function renderScreen(index: number, data: MarketData): string {
         value,
         label,
         '',
-        `Updated ${updated}  2/4`,
+        `Updated ${updated}  2/5`,
         'Tap: next screen',
       ].join('\n')
     }
@@ -306,11 +350,11 @@ function renderScreen(index: number, data: MarketData): string {
         flow,
         direction,
         dateLine,
-        `Updated ${updated}  3/4`,
+        `Updated ${updated}  3/5`,
         'Tap: next screen',
       ].join('\n')
     }
-    default: {
+    case 3: {
       const lines = ['TOP MOVERS - 24h']
       if (data.movers.length === 0) {
         lines.push('Unavailable')
@@ -320,7 +364,32 @@ function renderScreen(index: number, data: MarketData): string {
         }
       }
       lines.push('')
-      lines.push(`Updated ${updated}  4/4`)
+      lines.push(`Updated ${updated}  4/5`)
+      lines.push('Tap: next screen')
+      return lines.join('\n')
+    }
+    default: {
+      // CoinMarketCap screen (NEW for Build with CMC, Dec 2026).
+      if (!data.cmcConfigured) {
+        return [
+          'CMC MARKET',
+          'Key not configured',
+          'Set VITE_CMC_API_KEY',
+          'at build time',
+          `Updated ${updated}  5/5`,
+          'Tap: back to start',
+        ].join('\n')
+      }
+      const lines = ['CMC MARKET']
+      lines.push(`MCAP ${fmtMcap(data.cmcTotalMcapUsd)} - BTC ${fmtDominance(data.cmcBtcDominance)}`)
+      if (data.cmcGainers.length === 0) {
+        lines.push('Gainers unavailable')
+      } else {
+        for (const m of data.cmcGainers) {
+          lines.push(`${m.symbol}  ${fmtChange(m.change24h)}`)
+        }
+      }
+      lines.push(`Updated ${updated}  5/5`)
       lines.push('Tap: back to start')
       return lines.join('\n')
     }

@@ -4,7 +4,7 @@ A glanceable crypto digest for the Even Realities G2 smart glasses (576×288
 monochrome heads-up display). Built for the **Heads Up** hackathon on DoraHacks
 (Crypto & DeFi track), 23–29 Nov 2026.
 
-Tap the temple (or click in the simulator) to cycle through 4 screens;
+Tap the temple (or click in the simulator) to cycle through 5 screens;
 double-tap to exit. Data refreshes automatically every 2 minutes.
 
 ## Screens
@@ -13,16 +13,19 @@ double-tap to exit. Data refreshes automatically every 2 minutes.
 2. **Fear & Greed** — Crypto Fear & Greed Index (value + label)
 3. **BTC ETF flow** — US spot BTC ETF daily net flow for the latest trading day
 4. **Top movers** — Top 3 gainers of the day (top-100 by market cap, stablecoins excluded)
+5. **CMC Market** — Total crypto market cap + BTC dominance + top 3 gainers,
+   from CoinMarketCap (NEW, Dec 2026 — see "Build with CMC" below)
 
-All screens show the last refresh time and their position (e.g. `1/4`).
+All screens show the last refresh time and their position (e.g. `1/5`).
 
-## Data sources (all live, free, no API key, read-only)
+## Data sources (all live, free, read-only)
 
 | Data | Source | Endpoint |
 |---|---|---|
 | BTC/ETH prices + movers | Kraken via ccxt (primary), CoinGecko public API (fallback) | `api.kraken.com` (`fetchTicker`/`fetchTickers`), `api.coingecko.com/api/v3/simple/price`, `/coins/markets` |
 | Fear & Greed Index | Alternative.me public API | `api.alternative.me/fng/` |
 | US spot BTC ETF daily net flow | Farside Investors | `farside.co.uk/btc/` (HTML table parsed in-app) |
+| Total market cap, BTC dominance, top gainers | CoinMarketCap Pro API (free key, injected at build time — see below) | `pro-api.coinmarketcap.com/v1/global-metrics/quotes/latest`, `/v1/cryptocurrency/listings/latest` |
 
 **No mock or placeholder data anywhere.** If a source fails to load, its screen
 shows `--` / `Unavailable` instead of an invented number, and the failure is
@@ -42,8 +45,46 @@ its ETF numbers contradicted Farside's published table, so it is not used.
 - Single 576×288 `TextContainerProperty`; updates via `textContainerUpgrade`
   (flicker-free); tap = next screen, double-tap = system exit dialog (mode 1,
   as required for the root page)
-- Network permission in `app.json` whitelists only the three API hosts above
+- Network permission in `app.json` whitelists only the API hosts above
 - 4-bit greyscale friendly: plain text, large lines, no clutter
+
+## Build with CMC (Dec 2026 — Data and Visualisation track)
+
+Screen 5 ("CMC MARKET") is the new CoinMarketCap integration, built for the
+**Build with CMC: API Hackathon, Round 2** (DoraHacks, 18 Nov–9 Dec 2026).
+It is new and clearly identified: the pre-existing Heads Up app is otherwise
+unchanged, and the CMC code lives in `src/cmc-source.ts`.
+
+- **Endpoints used (both on the free Basic plan):**
+  `GET /v1/global-metrics/quotes/latest` → total market cap + BTC dominance;
+  `GET /v1/cryptocurrency/listings/latest?limit=100&sort=percent_change_24h&sort_dir=desc`
+  → top 3 gainers (stablecoins / wrapped tokens excluded, same list as the
+  movers screen).
+- **What the API made possible:** market-wide totals (total market cap, BTC
+  dominance) that none of the other sources provide — Kraken/CoinGecko give
+  prices, Alternative.me gives sentiment, Farside gives ETF flows. The CMC
+  screen is the only place the app answers "how big is the whole market,
+  and who is leading it today?"
+- **Where it got in the way:** the CMC sandbox host
+  (`sandbox-api.coinmarketcap.com`) is unreachable from this build VM (TLS
+  handshake completes, then the server closes the connection with an empty
+  reply), so the integration could not be verified against the sandbox here;
+  it was verified against a local test double returning the documented CMC
+  response shape, and the live production call is verified once a real key
+  is injected (see below).
+- **API key (never committed):** the app is a static client-side bundle, so
+  the key is injected at build time via the Vite env var `VITE_CMC_API_KEY`
+  (and optionally `VITE_CMC_API_BASE` to override the host, default
+  `https://pro-api.coinmarketcap.com`):
+  ```bash
+  VITE_CMC_API_KEY=<your free key> npm run build
+  ```
+  The free key comes from a CoinMarketCap API account
+  (https://coinmarketcap.com/api — free, no card); hackathon participants
+  are upgraded to the Startup tier once registered on DoraHacks with the
+  matching CMC account email. Without a key the CMC screen honestly shows
+  "Key not configured" — never invented data. **Do not commit a key to this
+  repo** (CMC's rule; it counts against code quality).
 
 ## Run it
 
@@ -115,6 +156,7 @@ crypto-glance/
   an app bug; on hardware mode 1 shows the dialog.
 - `evenhub pack app.json dist` produces a working `out.ehpk` (39,538 bytes).
 - **30 Nov 2026 — Kraken via ccxt (primary prices + movers):** `ccxt@^4.5.95` installed; `src/ccxt-source.ts` added; `api.kraken.com` added to the `app.json` whitelist; `npm run build` passes; simulator console shows `prices via Kraken (ccxt)` + `movers via Kraken (ccxt)` (CoinGecko stays as fallback; Farside ETF still blocked from this VM as before). Bundle grew: `dist` 112 KB → 1.2 MB — the named `kraken` import only partly tree-shakes (the ccxt base incl. undici still bundles in); the `ccxt.browser.min.js` script-tag fallback would be 8.7 MB, so the npm import stays. Simulator screenshots are solid green in this VM — same as the 26 Nov captures on disk, a GPU/framebuffer limitation, not a regression; the console logs are the verification.
+- **30 Nov 2026 — CoinMarketCap integration ("Build with CMC", Data and Visualisation track):** `src/cmc-source.ts` added; screen 5 ("CMC MARKET": total market cap, BTC dominance, top 3 gainers) wired into `main.ts`; `pro-api.coinmarketcap.com` + `sandbox-api.coinmarketcap.com` added to the `app.json` whitelist (permission description kept ≤300 chars for `evenhub pack`). `npm run build` passes (1.82s, `dist` stays 1.2 MB). Verified in the simulator against a local test double (`research_notes/hackathons-check-20261130-batch2/cmc-test-double.mjs`, documented CMC response shapes): console shows `cmc overview via CoinMarketCap`, refresh line `failed: etf-flow` only (cmc no longer failing); the stub logged both GETs with the `X-CMC_PRO_API_KEY` header present, and a Node unit check of the exact `fetchCMCOverview` code asserts mcap $3.12T, BTC dominance 58.4%, gainers RAIN +34.6% / BTW +23.8% / JST +13.0%, and USDT (+99% in the stub) correctly excluded — all pass. No-key build also verified: console shows `CMC key not configured (set VITE_CMC_API_KEY at build time)` and the app otherwise runs normally. **Honest limits:** the CMC sandbox host is unreachable from this VM (TLS completes, server closes with an empty reply — also confirmed with an OPTIONS probe), and the live production call has NOT been verified yet — it needs a real key, which only the owner can create (free CMC API account + email verification). `pro-api.coinmarketcap.com` was verified reachable (401 without a key, as expected) and CORS-clean for browser fetches (OPTIONS returns `Access-Control-Allow-Origin: *` including `X-CMC_PRO_API_KEY`), so the client-side call will work from the glasses WebView once the key is injected. `out.ehpk` repacked (327,495 bytes) from the no-key build — the key is never committed, per CMC's rules.
 
 ## Submission checklist (for the owner — not done by the builder)
 
