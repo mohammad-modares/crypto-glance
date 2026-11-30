@@ -4,11 +4,12 @@
  * Heads Up hackathon (DoraHacks), Crypto & DeFi track.
  * One 576x288 text container; tap cycles through 4 screens, double-tap exits.
  * All data is REAL live data from free public APIs (no keys, read-only):
- *   - Prices + top movers: CoinGecko public API
+ *   - Prices + top movers: Kraken via ccxt (CoinGecko public API as fallback)
  *   - Fear & Greed: Alternative.me public API
  *   - US spot BTC ETF daily net flow: Farside Investors (farside.co.uk/btc)
  * If a source fails, the screen shows "unavailable" — never invented data.
  */
+import { fetchKrakenMovers, fetchKrakenPrices } from './ccxt-source.js'
 import {
   waitForEvenAppBridge,
   TextContainerProperty,
@@ -92,6 +93,20 @@ interface CoinGeckoPrice {
 
 async function fetchPrices(data: MarketData): Promise<void> {
   try {
+    const snap = await fetchKrakenPrices()
+    if (snap.btcPrice !== null) data.btcPrice = snap.btcPrice
+    if (snap.btcChange24h !== null) data.btcChange24h = snap.btcChange24h
+    if (snap.ethPrice !== null) data.ethPrice = snap.ethPrice
+    if (snap.ethChange24h !== null) data.ethChange24h = snap.ethChange24h
+    if (data.btcPrice !== null && data.ethPrice !== null) {
+      console.log('[crypto-glance] prices via Kraken (ccxt)')
+      return
+    }
+    console.warn('[crypto-glance] Kraken prices partial, falling back to CoinGecko')
+  } catch (err) {
+    console.warn('[crypto-glance] Kraken prices failed, falling back to CoinGecko:', err)
+  }
+  try {
     const json = await fetchJson<CoinGeckoPrice>(
       'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true',
     )
@@ -132,6 +147,17 @@ interface CoinMarket {
 }
 
 async function fetchMovers(data: MarketData): Promise<void> {
+  try {
+    const movers = await fetchKrakenMovers(EXCLUDED_SYMBOLS)
+    if (movers.length > 0) {
+      data.movers = movers
+      console.log('[crypto-glance] movers via Kraken (ccxt)')
+      return
+    }
+    console.warn('[crypto-glance] Kraken movers empty, falling back to CoinGecko')
+  } catch (err) {
+    console.warn('[crypto-glance] Kraken movers failed, falling back to CoinGecko:', err)
+  }
   try {
     const json = await fetchJson<CoinMarket[]>(
       'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=24h',

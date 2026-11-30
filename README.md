@@ -20,7 +20,7 @@ All screens show the last refresh time and their position (e.g. `1/4`).
 
 | Data | Source | Endpoint |
 |---|---|---|
-| BTC/ETH prices + movers | CoinGecko public API | `api.coingecko.com/api/v3/simple/price`, `/coins/markets` |
+| BTC/ETH prices + movers | Kraken via ccxt (primary), CoinGecko public API (fallback) | `api.kraken.com` (`fetchTicker`/`fetchTickers`), `api.coingecko.com/api/v3/simple/price`, `/coins/markets` |
 | Fear & Greed Index | Alternative.me public API | `api.alternative.me/fng/` |
 | US spot BTC ETF daily net flow | Farside Investors | `farside.co.uk/btc/` (HTML table parsed in-app) |
 
@@ -114,6 +114,7 @@ crypto-glance/
   framebuffer the screenshot API reads. This is a simulator limitation, not
   an app bug; on hardware mode 1 shows the dialog.
 - `evenhub pack app.json dist` produces a working `out.ehpk` (39,538 bytes).
+- **30 Nov 2026 — Kraken via ccxt (primary prices + movers):** `ccxt@^4.5.95` installed; `src/ccxt-source.ts` added; `api.kraken.com` added to the `app.json` whitelist; `npm run build` passes; simulator console shows `prices via Kraken (ccxt)` + `movers via Kraken (ccxt)` (CoinGecko stays as fallback; Farside ETF still blocked from this VM as before). Bundle grew: `dist` 112 KB → 1.2 MB — the named `kraken` import only partly tree-shakes (the ccxt base incl. undici still bundles in); the `ccxt.browser.min.js` script-tag fallback would be 8.7 MB, so the npm import stays. Simulator screenshots are solid green in this VM — same as the 26 Nov captures on disk, a GPU/framebuffer limitation, not a regression; the console logs are the verification.
 
 ## Submission checklist (for the owner — not done by the builder)
 
