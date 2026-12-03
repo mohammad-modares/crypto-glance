@@ -232,7 +232,13 @@ export async function swapSauceForHbar(
     .addUint256(swapDeadlineUnix());
   const tx = await new ContractExecuteTransaction()
     .setContractId(ROUTER_ID)
-    .setGas(400_000)
+    // 1,000,000 gas: the Day-2 test sell reverted at 400,000 with an inner
+    // INSUFFICIENT_GAS (mirror: tx 0.0.11607222@1796323891.835530146) — the
+    // SELL path does more on-chain work than the BUY (HTS transferFrom via
+    // precompile + pair swap + WHBAR unwrap + HBAR send). The standalone
+    // allowance approval in the same run SUCCEEDED, so the revert was gas,
+    // not approval or slippage. Unused gas is not charged.
+    .setGas(1_000_000)
     .setFunction("swapExactTokensForETH", params)
     .execute(client);
   const receipt = await tx.getReceipt(client);
