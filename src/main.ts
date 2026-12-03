@@ -2,7 +2,10 @@
  * Crypto Glance — glanceable crypto digest for Even Realities G2 glasses.
  *
  * Heads Up hackathon (DoraHacks), Crypto & DeFi track.
- * One 576x288 text container; tap cycles through 5 screens, double-tap exits.
+ * One 576x288 text container; tap cycles through 6 screens, double-tap exits.
+ * Screen 6 ("HEDERA AGENT", NEW for ETHGlobal Agentic Markets, Dec 2026)
+ * shows the Hedera DeFi agent's testnet state, read-only from the
+ * Hedera testnet mirror node — see src/hedera-agent-source.ts.
  * All data is REAL live data from free public APIs (no keys, read-only):
  *   - Prices + top movers: Kraken via ccxt (CoinGecko public API as fallback)
  *   - Fear & Greed: Alternative.me public API
@@ -14,6 +17,7 @@
  */
 import { fetchKrakenMovers, fetchKrakenPrices } from './ccxt-source.js'
 import { fetchCMCOverview, isCMCConfigured } from './cmc-source.js'
+import { fetchHederaAgentState, fetchLedgerDecision } from './hedera-agent-source.js'
 import {
   waitForEvenAppBridge,
   TextContainerProperty,
@@ -44,6 +48,11 @@ interface MarketData {
   cmcBtcDominance: number | null // CoinMarketCap BTC dominance, %
   cmcGainers: Mover[] // CoinMarketCap top gainers, 24h
   cmcConfigured: boolean // true when a CMC key was injected at build time
+  hederaHbar: number | null // agent account HBAR (testnet mirror node)
+  hederaSauce: number | null // agent account SAUCE (testnet mirror node)
+  hederaLastTx: string | null // last tx id, short form, or null
+  hederaLastDecision: string | null // BUY | SELL | HOLD from ledger.json, or null
+  hederaAvailable: boolean // false when the mirror node read failed
   updatedAt: Date | null
   failedSources: string[]
 }
@@ -62,6 +71,11 @@ const EMPTY_DATA: MarketData = {
   cmcBtcDominance: null,
   cmcGainers: [],
   cmcConfigured: false,
+  hederaHbar: null,
+  hederaSauce: null,
+  hederaLastTx: null,
+  hederaLastDecision: null,
+  hederaAvailable: false,
   updatedAt: null,
   failedSources: [],
 }
@@ -267,9 +281,31 @@ async function fetchCMC(data: MarketData): Promise<void> {
   }
 }
 
+async function fetchHedera(data: MarketData): Promise<void> {
+  try {
+    const state = await fetchHederaAgentState()
+    data.hederaHbar = state.hbar
+    data.hederaSauce = state.sauce
+    data.hederaAvailable = true
+    // Short tx id: "0.0.11607222@1764780000.123456789" -> "@1764780000"
+    data.hederaLastTx = state.lastTxId
+      ? state.lastTxId.slice(state.lastTxId.indexOf('@'))
+      : null
+    console.log('[crypto-glance] hedera agent state via mirror node')
+  } catch (err) {
+    console.warn('[crypto-glance] Hedera agent state failed:', err)
+    data.hederaAvailable = false
+    data.failedSources.push('hedera-agent')
+  }
+  // Last decision is best-effort: ledger.json is only present when it was
+  // copied to public/ at build time; absence is not a failure.
+  const decision = await fetchLedgerDecision()
+  data.hederaLastDecision = decision ? decision.decision : null
+}
+
 async function refreshAll(): Promise<MarketData> {
   const data: MarketData = { ...EMPTY_DATA, movers: [], cmcGainers: [], failedSources: [] }
-  await Promise.all([fetchPrices(data), fetchFearGreed(data), fetchMovers(data), fetchEtfFlow(data), fetchCMC(data)])
+  await Promise.all([fetchPrices(data), fetchFearGreed(data), fetchMovers(data), fetchEtfFlow(data), fetchCMC(data), fetchHedera(data)])
   data.updatedAt = new Date()
   return data
 }
@@ -314,7 +350,7 @@ function fmtTime(d: Date | null): string {
 
 // ---------------------------------------------------------------- screens
 
-const SCREEN_COUNT = 5
+const SCREEN_COUNT = 6
 
 function renderScreen(index: number, data: MarketData): string {
   const updated = fmtTime(data.updatedAt)
@@ -325,7 +361,7 @@ function renderScreen(index: number, data: MarketData): string {
         `ETH  ${fmtPrice(data.ethPrice)}  ${fmtChange(data.ethChange24h)}`,
         '',
         'Prices - 24h change',
-        `Updated ${updated}  1/5`,
+        `Updated ${updated}  1/6`,
         'Tap: next screen',
       ].join('\n')
     case 1: {
@@ -336,7 +372,7 @@ function renderScreen(index: number, data: MarketData): string {
         value,
         label,
         '',
-        `Updated ${updated}  2/5`,
+        `Updated ${updated}  2/6`,
         'Tap: next screen',
       ].join('\n')
     }
@@ -350,7 +386,7 @@ function renderScreen(index: number, data: MarketData): string {
         flow,
         direction,
         dateLine,
-        `Updated ${updated}  3/5`,
+        `Updated ${updated}  3/6`,
         'Tap: next screen',
       ].join('\n')
     }
@@ -364,11 +400,11 @@ function renderScreen(index: number, data: MarketData): string {
         }
       }
       lines.push('')
-      lines.push(`Updated ${updated}  4/5`)
+      lines.push(`Updated ${updated}  4/6`)
       lines.push('Tap: next screen')
       return lines.join('\n')
     }
-    default: {
+    case 4: {
       // CoinMarketCap screen (NEW for Build with CMC, Dec 2026).
       if (!data.cmcConfigured) {
         return [
@@ -376,7 +412,7 @@ function renderScreen(index: number, data: MarketData): string {
           'Key not configured',
           'Set VITE_CMC_API_KEY',
           'at build time',
-          `Updated ${updated}  5/5`,
+          `Updated ${updated}  5/6`,
           'Tap: back to start',
         ].join('\n')
       }
@@ -389,9 +425,34 @@ function renderScreen(index: number, data: MarketData): string {
           lines.push(`${m.symbol}  ${fmtChange(m.change24h)}`)
         }
       }
-      lines.push(`Updated ${updated}  5/5`)
-      lines.push('Tap: back to start')
+      lines.push(`Updated ${updated}  5/6`)
+      lines.push('Tap: next screen')
       return lines.join('\n')
+    }
+    default: {
+      // Hedera agent screen (NEW for ETHGlobal Agentic Markets, Dec 2026).
+      if (!data.hederaAvailable) {
+        return [
+          'HEDERA AGENT',
+          'Unavailable',
+          'Mirror node unreachable',
+          '',
+          `Updated ${updated}  6/6`,
+          'Tap: back to start',
+        ].join('\n')
+      }
+      const hbar = data.hederaHbar !== null ? `${data.hederaHbar.toFixed(1)} HBAR` : '-- HBAR'
+      const sauce = data.hederaSauce !== null ? `${data.hederaSauce.toFixed(1)} SAUCE` : '-- SAUCE'
+      const decision = data.hederaLastDecision ?? '--'
+      const tx = data.hederaLastTx ?? '--'
+      return [
+        'HEDERA AGENT',
+        hbar,
+        sauce,
+        `Last: ${decision}  Tx ${tx}`,
+        `Updated ${updated}  6/6`,
+        'Tap: back to start',
+      ].join('\n')
     }
   }
 }

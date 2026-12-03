@@ -163,3 +163,64 @@ crypto-glance/
 - [ ] Demo video (< 3 min, public on YouTube) — record the simulator
 - [ ] Public GitHub repo with this code
 - [ ] Submit repo + video on DoraHacks before **29 Nov 2026, 19:59 UTC**
+
+## ETHGlobal Agentic Markets (Dec 2026 — Hedera DeFi Agent)
+
+New feature built **during the event** (3–6 Dec 2026) for the **ETHGlobal
+Agentic Markets** hackathon (Extend Open Source / "Hack on Existing
+Project" track): Crypto Glance grew an agent that watches Hedera DeFi and
+trades on its own rules.
+
+### What existed before (not judged as new work)
+
+- **Heads Up hackathon (23–29 Nov 2026):** the app itself — screens 1–4
+  (Prices, Fear & Greed, BTC ETF flow, Top movers), `src/main.ts`,
+  `src/ccxt-source.ts` (Kraken via ccxt, CoinGecko fallback),
+  `app.json`, `index.html`, Vite build.
+- **Build with CMC (Dec 2026):** screen 5 ("CMC MARKET"),
+  `src/cmc-source.ts` (total market cap, BTC dominance, top gainers).
+
+### What is new in this event (file by file)
+
+| File | What it is |
+|---|---|
+| `agent/` (whole directory) | The agent itself (Node + TypeScript, separate `package.json`). See `agent/README.md`. |
+| `agent/src/agent.ts` | Run loop + CLI: quote → decide → execute → ledger (`quote`, `preflight`, `once`, `swap`, `watch`). |
+| `agent/src/strategy.ts` | Pure BUY/SELL/HOLD rules + guards (dip-buy ≥3%, take-profit ≥5%). |
+| `agent/src/saucerswap.ts` | SaucerSwap V1 router calls: read-only `getAmountsOut` quote (SDK `ContractCallQuery`) and `swapExactETHForTokens` execution. |
+| `agent/src/mirror.ts` | Mirror-node REST reads (balances, tx history). |
+| `agent/src/ledger.ts` | Append-only `ledger.json` writer + stats (last price, avg buy, trades today). |
+| `agent/src/preflight.ts` | Token association (SAUCE + USDC) before the first swap. |
+| `agent/src/config.ts` | Verified IDs, guards, minimal `.env` loader. |
+| `agent/ledger.json` | Committed audit trail: every run's inputs, decision, reason, tx ID + HashScan link. |
+| `src/hedera-agent-source.ts` | Screen 6 data source — read-only mirror-node reads (account, HBAR + SAUCE balances, last tx, last ledger decision). No keys. |
+| `src/main.ts` | Screen 6 ("HEDERA AGENT") wired in: `SCREEN_COUNT` 5 → 6, Hedera fields on `MarketData`, `fetchHedera` in the refresh cycle. |
+| `app.json` | `https://testnet.mirrornode.hedera.com` added to the network whitelist. |
+
+### The DeFi action (real, on Hedera testnet)
+
+- **Pair:** HBAR → SAUCE on SaucerSwap V1 (router `0.0.19264`).
+  WHBAR is `0.0.15058` (verified against the mirror node — `0.0.15057`
+  does not exist on testnet). There is no WHBAR/USDC pool on V1 testnet,
+  so the demo is HBAR↔SAUCE only.
+- **Operator:** `0.0.11607222` (testnet, 1,000 HBAR from the faucet).
+- **First swap:** 5 HBAR → SAUCE, Day 1 (explicit manual trigger,
+  labelled `manual-first-swap` in `agent/ledger.json`) — tx + HashScan
+  link in the ledger.
+- **Guards:** max 10 HBAR/trade, 20 HBAR floor, max 2 trades/day,
+  1% slippage, 5-minute deadline, `DRY_RUN=true` by default.
+- **Key safety:** the operator key is testnet-only, lives in
+  `agent/.env` (gitignored), and is never committed. The glasses app
+  itself never holds a key — screen 6 only reads public mirror-node data.
+
+### Run the agent
+
+```bash
+cd agent
+npm install
+cp .env.example .env   # paste the TESTNET key; never commit .env
+npm run build
+npm run agent:quote      # read-only quote (no key needed)
+npm run agent:preflight  # associate SAUCE + USDC (needs key)
+npm run agent:once       # one decision cycle
+```
