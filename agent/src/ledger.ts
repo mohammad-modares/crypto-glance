@@ -25,6 +25,8 @@ export interface LedgerEntry {
   manual: boolean;
   dryRun: boolean;
   amountHbar: number | null;
+  /** SAUCE sold on a SELL (null for BUY/HOLD). */
+  amountSauce: number | null;
   txId: string | null;
   hashscanUrl: string | null;
   status: string | null;

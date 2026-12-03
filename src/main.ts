@@ -17,7 +17,7 @@
  */
 import { fetchKrakenMovers, fetchKrakenPrices } from './ccxt-source.js'
 import { fetchCMCOverview, isCMCConfigured } from './cmc-source.js'
-import { fetchHederaAgentState, fetchLedgerDecision } from './hedera-agent-source.js'
+import { fetchHederaAgentState, fetchLedgerDecision, shortTxId } from './hedera-agent-source.js'
 import {
   waitForEvenAppBridge,
   TextContainerProperty,
@@ -287,10 +287,9 @@ async function fetchHedera(data: MarketData): Promise<void> {
     data.hederaHbar = state.hbar
     data.hederaSauce = state.sauce
     data.hederaAvailable = true
-    // Short tx id: "0.0.11607222@1764780000.123456789" -> "@1764780000"
-    data.hederaLastTx = state.lastTxId
-      ? state.lastTxId.slice(state.lastTxId.indexOf('@'))
-      : null
+    // Short tx id via shortTxId(): the mirror node returns the dash form
+    // ("0.0.11607222-1796322561-846263613"), not the SDK @ form.
+    data.hederaLastTx = shortTxId(state.lastTxId)
     console.log('[crypto-glance] hedera agent state via mirror node')
   } catch (err) {
     console.warn('[crypto-glance] Hedera agent state failed:', err)

@@ -33,6 +33,25 @@ export interface LedgerDecision {
   txId: string | null
 }
 
+/**
+ * Short tx id for the 576px screen: "0.0.11607222@1796322561.846263613"
+ * -> "@1796322561". The mirror-node REST API returns the DASH form
+ * ("0.0.11607222-1796322561-846263613") — NOT the @ form the SDK prints —
+ * so both forms are handled; a plain `slice(indexOf('@'))` on the dash
+ * form returns just the last character (found in the Day-2 simulator
+ * check: screen 6 showed "Tx 3").
+ */
+export function shortTxId(txId: string | null): string | null {
+  if (!txId) return null
+  const at = txId.indexOf('@')
+  if (at >= 0) {
+    const dot = txId.indexOf('.', at)
+    return dot >= 0 ? txId.slice(at, dot) : txId.slice(at)
+  }
+  const parts = txId.split('-')
+  return parts.length >= 2 ? `@${parts[1]}` : txId
+}
+
 const MIRROR_BASE = 'https://testnet.mirrornode.hedera.com/api/v1'
 const OPERATOR_ID = '0.0.11607222'
 const SAUCE_ID = '0.0.1183558'

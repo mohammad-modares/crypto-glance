@@ -97,6 +97,75 @@ export function amountOutMinBaseUnits(
   return Math.floor(sauceOut * 10 ** SAUCE_DECIMALS * (1 - slippageBps / 10_000));
 }
 
+/** SAUCE (whole units) -> base units (6 dp). Also the exact token
+ *  allowance the router gets for a sell: the approval is for exactly
+ *  this amount, never unlimited. */
+export function sauceToBaseUnits(sauce: number): number {
+  return Math.floor(sauce * 10 ** SAUCE_DECIMALS);
+}
+
+export interface SellQuote {
+  /** SAUCE in, in base units (6 dp). */
+  sauceInBaseUnits: number;
+  /** HBAR out (8 dp). */
+  hbarOut: number;
+  /** HBAR received per 1 SAUCE at the quoted size. */
+  hbarPerSauce: number;
+  amountOutTinybars: number;
+}
+
+/**
+ * Read-only quote: how much HBAR does `sauceInBaseUnits` SAUCE buy right
+ * now? Same `getAmountsOut` call as the BUY quote, but with the reversed
+ * path (SAUCE -> WHBAR). The SELL min-out MUST come from this quote at
+ * the actual sell size — inverting the BUY quote (HBAR -> SAUCE at the
+ * 10 HBAR trade size) gives the wrong rate and the wrong price impact.
+ */
+export async function quoteHbarOut(
+  client: Client,
+  sauceInBaseUnits: number,
+): Promise<SellQuote> {
+  const params = new ContractFunctionParameters()
+    .addUint256(sauceInBaseUnits)
+    .addAddressArray(PATH_SAUCE_TO_HBAR);
+  const result = await new ContractCallQuery()
+    .setContractId(ROUTER_ID)
+    .setGas(100_000)
+    .setFunction("getAmountsOut", params)
+    .execute(client);
+  const decoded = result.getResult(["uint256[]"]) as unknown as [
+    { toString(): string }[],
+  ];
+  const amounts = decoded[0];
+  if (!Array.isArray(amounts) || amounts.length < 2) {
+    throw new Error("getAmountsOut returned an unexpected result shape");
+  }
+  const amountOutTinybars = Number(amounts[1].toString());
+  const hbarOut = amountOutTinybars / 10 ** HBAR_DECIMALS;
+  return {
+    sauceInBaseUnits,
+    hbarOut,
+    hbarPerSauce: hbarOut / (sauceInBaseUnits / 10 ** SAUCE_DECIMALS),
+    amountOutTinybars,
+  };
+}
+
+/** Minimum HBAR out (tinybars) for a quoted amount, after the slippage tolerance. */
+export function amountOutMinTinybars(
+  hbarOut: number,
+  slippageBps: number = GUARDS.slippageBps,
+): number {
+  return Math.floor(hbarOut * 10 ** HBAR_DECIMALS * (1 - slippageBps / 10_000));
+}
+
+/** Swap deadline as a unix timestamp (seconds). Pure (testable). */
+export function deadlineUnixFrom(
+  nowMs: number,
+  secondsFromNow: number = GUARDS.deadlineSeconds,
+): number {
+  return Math.floor(nowMs / 1000) + secondsFromNow;
+}
+
 export interface SwapResult {
   txId: string;
   status: string;
@@ -104,7 +173,7 @@ export interface SwapResult {
 }
 
 function swapDeadlineUnix(): number {
-  return Math.floor(Date.now() / 1000) + GUARDS.deadlineSeconds;
+  return deadlineUnixFrom(Date.now());
 }
 
 /** Execute HBAR -> SAUCE. `toEvmAddress` must be the operator's real evm_address. */

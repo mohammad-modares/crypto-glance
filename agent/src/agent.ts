@@ -10,6 +10,9 @@
  *   npm run agent:preflight   associate SAUCE + USDC on the operator (needs key)
  *   npm run agent:once        one decision cycle (quote, decide, maybe swap)
  *   npm run agent:swap        explicit manual swap, e.g. the Day-1 first swap
+ *                             (BUY side, default). SELL side:
+ *                             `npm run agent:swap -- --side sell
+ *                              --amount-sauce 50 --reason sell-test`
  *   npm run agent:watch       `once` now, then hourly
  *
  * Safety: DRY_RUN defaults to true — the agent logs the would-be swap
@@ -31,11 +34,14 @@ import {
   readEnv,
   type AgentEnv,
 } from "./config.js";
-import { decide } from "./strategy.js";
+import { decide, validateManualSell } from "./strategy.js";
 import { getAccount, getTokenBalances } from "./mirror.js";
 import {
   amountOutMinBaseUnits,
+  amountOutMinTinybars,
+  quoteHbarOut,
   quoteSauceOut,
+  sauceToBaseUnits,
   swapHbarForSauce,
   swapSauceForHbar,
 } from "./saucerswap.js";
@@ -152,6 +158,7 @@ async function cmdOnce(env: AgentEnv, run: "once" | "watch"): Promise<void> {
     manual: false,
     dryRun: env.dryRun,
     amountHbar: decision.amountHbar > 0 ? decision.amountHbar : null,
+    amountSauce: decision.amountSauce > 0 ? decision.amountSauce : null,
     txId: null as string | null,
     hashscanUrl: null as string | null,
     status: null as string | null,
@@ -197,18 +204,23 @@ async function cmdOnce(env: AgentEnv, run: "once" | "watch"): Promise<void> {
     console.log(`[agent] ${res.hashscanUrl}`);
     appendLedger({ ...entry, txId: res.txId, hashscanUrl: res.hashscanUrl, status: res.status });
   } else {
-    // SELL: Day-2 path (needs SAUCE balance + router allowance; see saucerswap.ts).
-    // Expected HBAR out = SAUCE held / (SAUCE per HBAR), less 1% slippage.
-    const sauceBaseUnits = Math.floor(balances.sauce * 10 ** SAUCE_DECIMALS);
+    // SELL: sell exactly decision.amountSauce — the full SAUCE balance,
+    // sized by the strategy (never re-derived from balances here).
+    // Min-out comes from a SAUCE->HBAR quote at that exact size, never
+    // from the inverted BUY quote (wrong rate, wrong price impact).
+    const sauceBaseUnits = sauceToBaseUnits(decision.amountSauce);
+    const sellQuote = await quoteHbarOut(client, sauceBaseUnits);
+    console.log(
+      `[agent] sell quote: ${decision.amountSauce} SAUCE -> ` +
+        `~${sellQuote.hbarOut.toFixed(4)} HBAR (${sellQuote.hbarPerSauce.toFixed(6)} HBAR/SAUCE)`,
+    );
     const res = await swapSauceForHbar(client, {
       operatorId: env.operatorId,
       sauceInBaseUnits: sauceBaseUnits,
-      amountOutMinTinybars: Math.floor(
-        (balances.sauce / quote.saucePerHbar) * 10 ** HBAR_DECIMALS * 0.99,
-      ),
+      amountOutMinTinybars: amountOutMinTinybars(sellQuote.hbarOut),
       toEvmAddress: to,
     });
-    console.log(`[agent] SELL executed: ${balances.sauce} SAUCE -> HBAR, tx ${res.txId} (${res.status})`);
+    console.log(`[agent] SELL executed: ${decision.amountSauce} SAUCE -> HBAR, tx ${res.txId} (${res.status})`);
     console.log(`[agent] ${res.hashscanUrl}`);
     appendLedger({ ...entry, txId: res.txId, hashscanUrl: res.hashscanUrl, status: res.status });
   }
@@ -216,8 +228,20 @@ async function cmdOnce(env: AgentEnv, run: "once" | "watch"): Promise<void> {
 }
 
 async function cmdSwap(env: AgentEnv): Promise<void> {
+  const side = argValue("--side", "buy").toLowerCase();
+  if (side !== "buy" && side !== "sell") {
+    throw new Error(`--side must be "buy" or "sell"`);
+  }
+  const reason = argValue("--reason", side === "sell" ? "manual-sell" : "manual-first-swap");
+  if (side === "sell") {
+    await cmdSwapSell(env, reason);
+    return;
+  }
+  await cmdSwapBuy(env, reason);
+}
+
+async function cmdSwapBuy(env: AgentEnv, reason: string): Promise<void> {
   const amount = Number(argValue("--amount", String(GUARDS.firstSwapHbar)));
-  const reason = argValue("--reason", "manual-first-swap");
   if (!Number.isFinite(amount) || amount <= 0 || amount > GUARDS.maxHbarPerTrade) {
     throw new Error(`--amount must be > 0 and <= ${GUARDS.maxHbarPerTrade} HBAR (guard)`);
   }
@@ -244,6 +268,7 @@ async function cmdSwap(env: AgentEnv): Promise<void> {
     manual: true,
     dryRun: env.dryRun,
     amountHbar: amount,
+    amountSauce: null as number | null,
     txId: null as string | null,
     hashscanUrl: null as string | null,
     status: null as string | null,
@@ -267,6 +292,80 @@ async function cmdSwap(env: AgentEnv): Promise<void> {
     toEvmAddress: to,
   });
   console.log(`[agent] swap executed: ${amount} HBAR -> SAUCE, tx ${res.txId} (${res.status})`);
+  console.log(`[agent] ${res.hashscanUrl}`);
+  appendLedger({ ...entry, txId: res.txId, hashscanUrl: res.hashscanUrl, status: res.status });
+  client.close();
+}
+
+/**
+ * Manual SAUCE -> HBAR sell (Day-2 test path). Same guards as a BUY,
+ * mapped to the sell side (see validateManualSell): the quoted HBAR out
+ * must fit the 10 HBAR max-per-trade cap, the HBAR balance must keep the
+ * 20 HBAR fee-reserve floor, max 2 trades/day, 1% slippage, 5-min
+ * deadline. No token association is needed for a sell (receiving HBAR
+ * needs none; SAUCE was associated on Day 1).
+ */
+async function cmdSwapSell(env: AgentEnv, reason: string): Promise<void> {
+  const sauceIn = Number(argValue("--amount-sauce", "0"));
+  if (!Number.isFinite(sauceIn) || sauceIn <= 0) {
+    throw new Error("--amount-sauce must be a number > 0 (e.g. --amount-sauce 50)");
+  }
+  const client = buildClient(env, !env.dryRun);
+  const balances = await readBalances(env.operatorId);
+  if (sauceIn > balances.sauce) {
+    throw new Error(
+      `--amount-sauce ${sauceIn} exceeds SAUCE balance ${balances.sauce.toFixed(6)} — refusing`,
+    );
+  }
+  if (tradesToday() >= GUARDS.maxTradesPerDay) {
+    throw new Error(`daily trade limit reached (${GUARDS.maxTradesPerDay}/day)`);
+  }
+  const sauceBaseUnits = sauceToBaseUnits(sauceIn);
+  const quote = await quoteHbarOut(client, sauceBaseUnits);
+  const problem = validateManualSell({
+    sauceIn,
+    sauceBalance: balances.sauce,
+    hbarOut: quote.hbarOut,
+    hbarBalance: balances.hbar,
+    tradesToday: tradesToday(),
+  });
+  if (problem !== null) {
+    throw new Error(`manual sell refused: ${problem}`);
+  }
+  console.log(
+    `[agent] manual sell: ${sauceIn} SAUCE -> ~${quote.hbarOut.toFixed(4)} HBAR ` +
+      `(${quote.hbarPerSauce.toFixed(6)} HBAR/SAUCE)`,
+  );
+  const entry = {
+    run: "swap" as const,
+    hbarBalance: balances.hbar,
+    sauceBalance: balances.sauce,
+    quoteSaucePerHbar: 1 / quote.hbarPerSauce,
+    lastSaucePerHbar: lastSaucePerHbar(),
+    decision: "SELL" as const,
+    reason: `manual sell (${reason})`,
+    manual: true,
+    dryRun: env.dryRun,
+    amountHbar: null as number | null,
+    amountSauce: sauceIn,
+    txId: null as string | null,
+    hashscanUrl: null as string | null,
+    status: null as string | null,
+  };
+  if (env.dryRun) {
+    console.log("[agent] DRY_RUN=true — would sell (no transaction sent)");
+    appendLedger(entry);
+    client.close();
+    return;
+  }
+  const to = await resolveToAddress(env);
+  const res = await swapSauceForHbar(client, {
+    operatorId: env.operatorId,
+    sauceInBaseUnits: sauceBaseUnits,
+    amountOutMinTinybars: amountOutMinTinybars(quote.hbarOut),
+    toEvmAddress: to,
+  });
+  console.log(`[agent] sell executed: ${sauceIn} SAUCE -> HBAR, tx ${res.txId} (${res.status})`);
   console.log(`[agent] ${res.hashscanUrl}`);
   appendLedger({ ...entry, txId: res.txId, hashscanUrl: res.hashscanUrl, status: res.status });
   client.close();

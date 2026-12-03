@@ -158,6 +158,8 @@ crypto-glance/
 - **30 Nov 2026 — Kraken via ccxt (primary prices + movers):** `ccxt@^4.5.95` installed; `src/ccxt-source.ts` added; `api.kraken.com` added to the `app.json` whitelist; `npm run build` passes; simulator console shows `prices via Kraken (ccxt)` + `movers via Kraken (ccxt)` (CoinGecko stays as fallback; Farside ETF still blocked from this VM as before). Bundle grew: `dist` 112 KB → 1.2 MB — the named `kraken` import only partly tree-shakes (the ccxt base incl. undici still bundles in); the `ccxt.browser.min.js` script-tag fallback would be 8.7 MB, so the npm import stays. Simulator screenshots are solid green in this VM — same as the 26 Nov captures on disk, a GPU/framebuffer limitation, not a regression; the console logs are the verification.
 - **30 Nov 2026 — CoinMarketCap integration ("Build with CMC", Data and Visualisation track):** `src/cmc-source.ts` added; screen 5 ("CMC MARKET": total market cap, BTC dominance, top 3 gainers) wired into `main.ts`; `pro-api.coinmarketcap.com` + `sandbox-api.coinmarketcap.com` added to the `app.json` whitelist (permission description kept ≤300 chars for `evenhub pack`). `npm run build` passes (1.82s, `dist` stays 1.2 MB). Verified in the simulator against a local test double (`research_notes/hackathons-check-20261130-batch2/cmc-test-double.mjs`, documented CMC response shapes): console shows `cmc overview via CoinMarketCap`, refresh line `failed: etf-flow` only (cmc no longer failing); the stub logged both GETs with the `X-CMC_PRO_API_KEY` header present, and a Node unit check of the exact `fetchCMCOverview` code asserts mcap $3.12T, BTC dominance 58.4%, gainers RAIN +34.6% / BTW +23.8% / JST +13.0%, and USDT (+99% in the stub) correctly excluded — all pass. No-key build also verified: console shows `CMC key not configured (set VITE_CMC_API_KEY at build time)` and the app otherwise runs normally. **Honest limits:** the CMC sandbox host is unreachable from this VM (TLS completes, server closes with an empty reply — also confirmed with an OPTIONS probe), and the live production call has NOT been verified yet — it needs a real key, which only the owner can create (free CMC API account + email verification). `pro-api.coinmarketcap.com` was verified reachable (401 without a key, as expected) and CORS-clean for browser fetches (OPTIONS returns `Access-Control-Allow-Origin: *` including `X-CMC_PRO_API_KEY`), so the client-side call will work from the glasses WebView once the key is injected. `out.ehpk` repacked (327,495 bytes) from the no-key build — the key is never committed, per CMC's rules.
 
+- **4 Dec 2026 — Hedera screen 6 (ETHGlobal Day 2):** `npm run build` passes; app boots in the simulator (`[crypto-glance] ready`, console shows `hedera agent state via mirror node`, only the known `etf-flow` failure); 5 taps cycle to screen 6 with no errors. **Bug found + fixed:** the Tx line showed `Tx 3` — the mirror node returns tx IDs in dash form (`0.0.11607222-1796322561-846263613`), not the SDK `@` form, so `slice(indexOf('@'))` returned only the last character. Fixed with an exported `shortTxId()` helper (`src/hedera-agent-source.ts`, both forms handled, 5 cases checked in Node against the live mirror): screen 6 now renders `HEDERA AGENT / 991.6 HBAR / 284.2 SAUCE / Last: -- Tx @1796322561 / Updated … 6/6`. The `Last: --` is the designed fallback — `ledger.json` is only served when copied to `public/` at build time (the Day-1 ledger entry lives on the builder's laptop). Simulator screenshots stay solid green in this VM (framebuffer limitation, as before) — console logs + the Node check of the real module are the verification.
+
 ## Submission checklist (for the owner — not done by the builder)
 
 - [ ] Demo video (< 3 min, public on YouTube) — record the simulator
@@ -187,7 +189,7 @@ trades on its own rules.
 | `agent/` (whole directory) | The agent itself (Node + TypeScript, separate `package.json`). See `agent/README.md`. |
 | `agent/src/agent.ts` | Run loop + CLI: quote → decide → execute → ledger (`quote`, `preflight`, `once`, `swap`, `watch`). |
 | `agent/src/strategy.ts` | Pure BUY/SELL/HOLD rules + guards (dip-buy ≥3%, take-profit ≥5%). |
-| `agent/src/saucerswap.ts` | SaucerSwap V1 router calls: read-only `getAmountsOut` quote (SDK `ContractCallQuery`) and `swapExactETHForTokens` execution. |
+| `agent/src/saucerswap.ts` | SaucerSwap V1 router calls: read-only `getAmountsOut` quotes (SDK `ContractCallQuery`, both directions) and execution (`swapExactETHForTokens` for BUY, `swapExactTokensForETH` for SELL after an exact-amount token allowance). |
 | `agent/src/mirror.ts` | Mirror-node REST reads (balances, tx history). |
 | `agent/src/ledger.ts` | Append-only `ledger.json` writer + stats (last price, avg buy, trades today). |
 | `agent/src/preflight.ts` | Token association (SAUCE + USDC) before the first swap. |
@@ -204,9 +206,13 @@ trades on its own rules.
   does not exist on testnet). There is no WHBAR/USDC pool on V1 testnet,
   so the demo is HBAR↔SAUCE only.
 - **Operator:** `0.0.11607222` (testnet, 1,000 HBAR from the faucet).
-- **First swap:** 5 HBAR → SAUCE, Day 1 (explicit manual trigger,
-  labelled `manual-first-swap` in `agent/ledger.json`) — tx + HashScan
-  link in the ledger.
+- **First swap:** 5 HBAR → 284.224551 SAUCE, Day 1 (explicit manual trigger,
+  labelled `manual-first-swap` in `agent/ledger.json`) —
+  tx `0.0.11607222@1796322561.846263613` (SUCCESS),
+  https://hashscan.io/testnet/transaction/0.0.11607222@1796322561.846263613.
+  The SELL path (rule-based + manual `--side sell`) was built and unit-checked
+  on Day 2 (`agent/src/checks.ts`, 28 checks); its first live run is still to
+  come.
 - **Guards:** max 10 HBAR/trade, 20 HBAR floor, max 2 trades/day,
   1% slippage, 5-minute deadline, `DRY_RUN=true` by default.
 - **Key safety:** the operator key is testnet-only, lives in
@@ -220,7 +226,51 @@ cd agent
 npm install
 cp .env.example .env   # paste the TESTNET key; never commit .env
 npm run build
-npm run agent:quote      # read-only quote (no key needed)
+npm run agent:quote      # read-only quote (needs the key in .env — the SDK pays the query fee from the operator account)
 npm run agent:preflight  # associate SAUCE + USDC (needs key)
 npm run agent:once       # one decision cycle
 ```
+
+### How the agent makes its decisions
+
+One cycle (`agent:once`) is: **quote → decide → execute → log**, all on
+live data (`agent/src/strategy.ts`, pure and unit-checked):
+
+- **Inputs:** live SAUCE/HBAR price from the router `getAmountsOut` quote;
+  last recorded price and average buy price from `agent/ledger.json`;
+  HBAR + SAUCE balances from the testnet mirror node.
+- **BUY:** SAUCE ≥3% below the last recorded price AND HBAR balance ≥
+  floor (20) + trade size (10) → swap 10 HBAR → SAUCE.
+- **SELL:** SAUCE ≥5% above the average buy price AND SAUCE held → sell
+  the full SAUCE balance → HBAR. A SELL only needs the 20 HBAR floor as
+  a fee reserve (it adds HBAR, so the floor + trade-size check does not
+  apply to it).
+- **HOLD:** otherwise — no dip, no take-profit signal, daily limit
+  reached (2/day), or first run with no baseline price yet.
+- **Guardrails (hard-coded, see `agent/src/config.ts`):** max 10 HBAR per
+  trade; 20 HBAR floor; max 2 trades/day; 1% slippage; 5-minute swap
+  deadline; `DRY_RUN=true` by default (logs the would-be swap, sends
+  nothing). Every run — HOLD included — appends its inputs, decision,
+  reason, and (when executed) tx ID + HashScan link to `agent/ledger.json`.
+
+### Architecture
+
+Two parts, deliberately separated — a private key can never live in the
+glasses app:
+
+- **Agent** (`agent/`, Node + TypeScript): runs on the builder's machine,
+  holds the testnet operator key in gitignored `agent/.env`, and is the
+  only part that signs transactions.
+- **Glasses app** (Vite + TypeScript, static bundle): never holds a key.
+  Screen 6 ("HEDERA AGENT") only reads public mirror-node data — account
+  balances, last tx, last ledger decision.
+
+### Prize target
+
+**Smartest DeFi Agent** ($7,000; 1st $4,000): the agent decides on live
+data and executes real DeFi actions on Hedera testnet — the Day-1 swap
+above, plus the SELL path. The demo video shows a decision followed by
+the action. This project does not claim the other Hedera prizes: there
+is no revenue from counterparties other than the builder (all funds are
+the builder's own testnet HBAR), and Crypto Glance did not exist on
+Hedera before this event.
