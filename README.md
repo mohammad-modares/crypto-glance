@@ -153,6 +153,8 @@ code lives in `src/dex-pulse-source.ts` (+ `src/dex-pulse-fixture.ts`).
   `x-cg-pro-api-key`, public host → `x-cg-demo-api-key`), a local test
   double asserting the exact endpoint + header, the exact screen-7 text,
   and the live no-key 401.
+- **Screenshots:** `screenshots/screen-7-dex-pulse.jpg` (screen 7 with
+  live data, 6 Dec 2026) and `screenshots/screen-1.png` (prices).
 - **Verified 6 Dec 2026:** `npm run build` passes; `npm test` 12 pass /
   1 skipped; `evenhub pack app.json dist` stamps `out.ehpk` (330,473
   bytes). Live endpoint verified from the build VM: `GET
