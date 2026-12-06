@@ -22,8 +22,14 @@ import http from 'node:http'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const outDir = mkdtempSync(join(tmpdir(), 'dex-pulse-test-'))
+// On Windows the tsc shim is tsc.cmd; the extensionless path that works on
+// Linux/macOS fails there with ENOENT (spawnSync cannot execute it).
+const tscBin = join(
+  repoRoot, 'node_modules', '.bin',
+  process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
+)
 execFileSync(
-  join(repoRoot, 'node_modules', '.bin', 'tsc'),
+  tscBin,
   [
     '--ignoreConfig',
     'src/dex-pulse-source.ts',
