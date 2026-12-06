@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import http from 'node:http'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -44,8 +44,10 @@ execFileSync(
   // run through cmd.exe, which is what shell: true does.
   { cwd: repoRoot, stdio: 'pipe', shell: process.platform === 'win32' },
 )
-const src = await import(join(outDir, 'dex-pulse-source.js'))
-const fixtureMod = await import(join(outDir, 'dex-pulse-fixture.js'))
+// Dynamic import needs a file:// URL: a bare C:\... path throws
+// ERR_UNSUPPORTED_ESM_URL_SCHEME on Windows.
+const src = await import(pathToFileURL(join(outDir, 'dex-pulse-source.js')).href)
+const fixtureMod = await import(pathToFileURL(join(outDir, 'dex-pulse-fixture.js')).href)
 const { parseTrendingPools, formatDexPrice, formatDexVolume, formatDexChange, apiKeyHeaderForBase, fetchDexPulse, renderDexPulseScreen, renderDexPulseNotConfigured } = src
 const { DEX_PULSE_FIXTURE_RESPONSE, sampleDexPools } = fixtureMod
 
