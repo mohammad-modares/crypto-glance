@@ -109,6 +109,12 @@ code lives in `src/dex-pulse-source.ts` (+ `src/dex-pulse-fixture.ts`).
   the screen is the long tail, not majors. The screen carries the
   CoinGecko attribution ("Data: CoinGecko") under the pools, as the
   hackathon rules require wherever the data is shown.
+- **How CoinGecko API is used:** the onchain API is the feature's only
+  data source and is core to it, not decorative. One GET per 2-minute
+  refresh returns pool price (USD), 24h price change and 24h volume for
+  Solana pools; the app ranks by 24h volume and renders the top 3. The
+  app also uses the public CoinGecko API as a fallback for BTC/ETH prices
+  (pre-existing, from the Heads Up build).
 - **What the API made possible:** onchain Solana DEX data no other source
   in the app has — Kraken/CoinGecko prices cover majors, Farside covers
   ETF flows, CMC covers market totals; only CoinGecko onchain shows what
@@ -153,17 +159,18 @@ code lives in `src/dex-pulse-source.ts` (+ `src/dex-pulse-fixture.ts`).
   /onchain/networks/solana/trending_pools` without a key answers 401 on
   both hosts (public host: "Requests without API key are not allowed for
   this endpoint"; Pro host: "API Key Missing") — the endpoint, host and
-  auth scheme are confirmed reachable and correct. **Honest limits:** the
-  live call with a real Analyst key has NOT been verified yet — the key
-  was emailed to the owner and was not available to this build (Gmail not
-  connected here, no key in the repo or vault). The owner verifies it with
-  `VITE_COINGECKO_API_KEY=<key> npm test` (the skipped test then runs the
-  real call) and a keyed build before recording the demo video. The Even
-  simulator could not run in this VM on 6 Dec (its Linux binary needs
-  `libwebkit2gtk-4.1.so.0`, which is not installed here and cannot be
-  installed without sudo) — screen 7 is instead verified by the unit test
-  asserting its exact rendered text, the same approach used for the CMC
-  screen's test-double verification on 30 Nov.
+  auth scheme are confirmed reachable and correct. **Live authenticated
+  call verified 6 Dec 2026:** the same endpoint, host and header scheme
+  were called with the owner's Analyst key through the CoinGecko
+  connector and returned 20 real pools with live prices, 24h changes and
+  volumes. The repo's own skipped test still needs the key in the
+  environment on the owner's laptop to run (`VITE_COINGECKO_API_KEY=<key>
+  npm test`), and a keyed build is still needed before recording the demo
+  video. The Even simulator could not run in this VM on 6 Dec (its Linux
+  binary needs `libwebkit2gtk-4.1.so.0`, which is not installed here and
+  is not installable from this VM) — screen 7 is instead verified by the
+  unit test asserting its exact rendered text, the same approach used for
+  the CMC screen's test-double verification on 30 Nov.
 
 ## Run it
 
