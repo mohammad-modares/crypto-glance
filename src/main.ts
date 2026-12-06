@@ -2,10 +2,13 @@
  * Crypto Glance — glanceable crypto digest for Even Realities G2 glasses.
  *
  * Heads Up hackathon (DoraHacks), Crypto & DeFi track.
- * One 576x288 text container; tap cycles through 6 screens, double-tap exits.
+ * One 576x288 text container; tap cycles through 7 screens, double-tap exits.
  * Screen 6 ("HEDERA AGENT", NEW for ETHGlobal Agentic Markets, Dec 2026)
  * shows the Hedera DeFi agent's testnet state, read-only from the
  * Hedera testnet mirror node — see src/hedera-agent-source.ts.
+ * Screen 7 ("SOLANA DEX PULSE", NEW for Long Tail, Dec 2026) shows the
+ * top 3 trending Solana DEX pools by 24h volume from the CoinGecko
+ * onchain API — see src/dex-pulse-source.ts.
  * All data is REAL live data from free public APIs (no keys, read-only):
  *   - Prices + top movers: Kraken via ccxt (CoinGecko public API as fallback)
  *   - Fear & Greed: Alternative.me public API
@@ -17,6 +20,15 @@
  */
 import { fetchKrakenMovers, fetchKrakenPrices } from './ccxt-source.js'
 import { fetchCMCOverview, isCMCConfigured } from './cmc-source.js'
+import {
+  fetchDexPulseFromEnv,
+  isDexPulseConfigured,
+  isDexPulseFixture,
+  renderDexPulseNotConfigured,
+  renderDexPulseScreen,
+  type DexPool,
+} from './dex-pulse-source.js'
+import { sampleDexPools } from './dex-pulse-fixture.js'
 import { fetchHederaAgentState, fetchLedgerDecision, shortTxId } from './hedera-agent-source.js'
 import {
   waitForEvenAppBridge,
@@ -53,6 +65,9 @@ interface MarketData {
   hederaLastTx: string | null // last tx id, short form, or null
   hederaLastDecision: string | null // BUY | SELL | HOLD from ledger.json, or null
   hederaAvailable: boolean // false when the mirror node read failed
+  dexPools: DexPool[] // top 3 trending Solana DEX pools by 24h volume (CoinGecko onchain)
+  dexConfigured: boolean // true when a CoinGecko key was injected at build time
+  dexSample: boolean // true when the screen shows labelled SAMPLE fixture data (no key)
   updatedAt: Date | null
   failedSources: string[]
 }
@@ -76,6 +91,9 @@ const EMPTY_DATA: MarketData = {
   hederaLastTx: null,
   hederaLastDecision: null,
   hederaAvailable: false,
+  dexPools: [],
+  dexConfigured: false,
+  dexSample: false,
   updatedAt: null,
   failedSources: [],
 }
@@ -302,9 +320,37 @@ async function fetchHedera(data: MarketData): Promise<void> {
   data.hederaLastDecision = decision ? decision.decision : null
 }
 
+async function fetchDexPulse(data: MarketData): Promise<void> {
+  data.dexConfigured = isDexPulseConfigured()
+  if (isDexPulseFixture()) {
+    // Explicit opt-in demo mode (VITE_DEX_PULSE_FIXTURE=1): labelled
+    // SAMPLE data so the screen layout can be shown without a key.
+    // Never ship a build with the fixture on.
+    data.dexPools = sampleDexPools()
+    data.dexSample = true
+    console.log('[crypto-glance] dex pulse via SAMPLE fixture (not live data)')
+    return
+  }
+  if (!data.dexConfigured) {
+    // No key injected at build time: the DEX screen says so honestly
+    // instead of failing. Key setup is documented in
+    // src/dex-pulse-source.ts.
+    console.log('[crypto-glance] CoinGecko key not configured (set VITE_COINGECKO_API_KEY at build time)')
+    return
+  }
+  try {
+    data.dexPools = await fetchDexPulseFromEnv()
+    data.dexSample = false
+    console.log('[crypto-glance] dex pulse via CoinGecko onchain')
+  } catch (err) {
+    console.warn('[crypto-glance] CoinGecko DEX pulse failed:', err)
+    data.failedSources.push('dex-pulse')
+  }
+}
+
 async function refreshAll(): Promise<MarketData> {
-  const data: MarketData = { ...EMPTY_DATA, movers: [], cmcGainers: [], failedSources: [] }
-  await Promise.all([fetchPrices(data), fetchFearGreed(data), fetchMovers(data), fetchEtfFlow(data), fetchCMC(data), fetchHedera(data)])
+  const data: MarketData = { ...EMPTY_DATA, movers: [], cmcGainers: [], dexPools: [], failedSources: [] }
+  await Promise.all([fetchPrices(data), fetchFearGreed(data), fetchMovers(data), fetchEtfFlow(data), fetchCMC(data), fetchHedera(data), fetchDexPulse(data)])
   data.updatedAt = new Date()
   return data
 }
@@ -349,7 +395,7 @@ function fmtTime(d: Date | null): string {
 
 // ---------------------------------------------------------------- screens
 
-const SCREEN_COUNT = 6
+const SCREEN_COUNT = 7
 
 function renderScreen(index: number, data: MarketData): string {
   const updated = fmtTime(data.updatedAt)
@@ -360,7 +406,7 @@ function renderScreen(index: number, data: MarketData): string {
         `ETH  ${fmtPrice(data.ethPrice)}  ${fmtChange(data.ethChange24h)}`,
         '',
         'Prices - 24h change',
-        `Updated ${updated}  1/6`,
+        `Updated ${updated}  1/7`,
         'Tap: next screen',
       ].join('\n')
     case 1: {
@@ -371,7 +417,7 @@ function renderScreen(index: number, data: MarketData): string {
         value,
         label,
         '',
-        `Updated ${updated}  2/6`,
+        `Updated ${updated}  2/7`,
         'Tap: next screen',
       ].join('\n')
     }
@@ -385,7 +431,7 @@ function renderScreen(index: number, data: MarketData): string {
         flow,
         direction,
         dateLine,
-        `Updated ${updated}  3/6`,
+        `Updated ${updated}  3/7`,
         'Tap: next screen',
       ].join('\n')
     }
@@ -399,7 +445,7 @@ function renderScreen(index: number, data: MarketData): string {
         }
       }
       lines.push('')
-      lines.push(`Updated ${updated}  4/6`)
+      lines.push(`Updated ${updated}  4/7`)
       lines.push('Tap: next screen')
       return lines.join('\n')
     }
@@ -411,8 +457,8 @@ function renderScreen(index: number, data: MarketData): string {
           'Key not configured',
           'Set VITE_CMC_API_KEY',
           'at build time',
-          `Updated ${updated}  5/6`,
-          'Tap: back to start',
+          `Updated ${updated}  5/7`,
+          'Tap: next screen',
         ].join('\n')
       }
       const lines = ['CMC MARKET']
@@ -424,9 +470,17 @@ function renderScreen(index: number, data: MarketData): string {
           lines.push(`${m.symbol}  ${fmtChange(m.change24h)}`)
         }
       }
-      lines.push(`Updated ${updated}  5/6`)
+      lines.push(`Updated ${updated}  5/7`)
       lines.push('Tap: next screen')
       return lines.join('\n')
+    }
+    case 6: {
+      // Solana DEX Pulse screen (NEW for Long Tail, Dec 2026). The exact
+      // screen text lives in dex-pulse-source.ts (pure, unit-tested).
+      if (!data.dexConfigured && !data.dexSample) {
+        return renderDexPulseNotConfigured(updated)
+      }
+      return renderDexPulseScreen(data.dexPools, data.dexSample, updated)
     }
     default: {
       // Hedera agent screen (NEW for ETHGlobal Agentic Markets, Dec 2026).
@@ -436,8 +490,8 @@ function renderScreen(index: number, data: MarketData): string {
           'Unavailable',
           'Mirror node unreachable',
           '',
-          `Updated ${updated}  6/6`,
-          'Tap: back to start',
+          `Updated ${updated}  6/7`,
+          'Tap: next screen',
         ].join('\n')
       }
       const hbar = data.hederaHbar !== null ? `${data.hederaHbar.toFixed(1)} HBAR` : '-- HBAR'
@@ -449,8 +503,8 @@ function renderScreen(index: number, data: MarketData): string {
         hbar,
         sauce,
         `Last: ${decision}  Tx ${tx}`,
-        `Updated ${updated}  6/6`,
-        'Tap: back to start',
+        `Updated ${updated}  6/7`,
+        'Tap: next screen',
       ].join('\n')
     }
   }

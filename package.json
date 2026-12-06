@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test test/dex-pulse.test.mjs"
   },
   "devDependencies": {
     "@evenrealities/evenhub-cli": "^0.2.0",

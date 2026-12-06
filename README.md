@@ -4,7 +4,7 @@ A glanceable crypto digest for the Even Realities G2 smart glasses (576×288
 monochrome heads-up display). Built for the **Heads Up** hackathon on DoraHacks
 (Crypto & DeFi track), 23–29 Nov 2026.
 
-Tap the temple (or click in the simulator) to cycle through 5 screens;
+Tap the temple (or click in the simulator) to cycle through 7 screens;
 double-tap to exit. Data refreshes automatically every 2 minutes.
 
 ## Screens
@@ -15,8 +15,13 @@ double-tap to exit. Data refreshes automatically every 2 minutes.
 4. **Top movers** — Top 3 gainers of the day (top-100 by market cap, stablecoins excluded)
 5. **CMC Market** — Total crypto market cap + BTC dominance + top 3 gainers,
    from CoinMarketCap (NEW, Dec 2026 — see "Build with CMC" below)
+6. **Hedera Agent** — Hedera DeFi agent testnet state: HBAR + SAUCE balances,
+   last decision, last tx (NEW, Dec 2026 — see "ETHGlobal Agentic Markets" below)
+7. **Solana DEX Pulse** — Top 3 trending Solana DEX pools by 24h volume,
+   with base-token price + 24h change, from the CoinGecko onchain API
+   (NEW, Dec 2026 — see "Solana DEX Pulse (Long Tail)" below)
 
-All screens show the last refresh time and their position (e.g. `1/5`).
+All screens show the last refresh time and their position (e.g. `1/7`).
 
 ## Data sources (all live, free, read-only)
 
@@ -26,6 +31,7 @@ All screens show the last refresh time and their position (e.g. `1/5`).
 | Fear & Greed Index | Alternative.me public API | `api.alternative.me/fng/` |
 | US spot BTC ETF daily net flow | Farside Investors | `farside.co.uk/btc/` (HTML table parsed in-app) |
 | Total market cap, BTC dominance, top gainers | CoinMarketCap Pro API (free key, injected at build time — see below) | `pro-api.coinmarketcap.com/v1/global-metrics/quotes/latest`, `/v1/cryptocurrency/listings/latest` |
+| Top 3 trending Solana DEX pools (price + 24h change, by 24h volume) | CoinGecko onchain API (Analyst key, injected at build time — see "Solana DEX Pulse" below) | `pro-api.coingecko.com/api/v3/onchain/networks/solana/trending_pools` |
 
 **No mock or placeholder data anywhere.** If a source fails to load, its screen
 shows `--` / `Unavailable` instead of an invented number, and the failure is
@@ -86,6 +92,79 @@ unchanged, and the CMC code lives in `src/cmc-source.ts`.
   "Key not configured" — never invented data. **Do not commit a key to this
   repo** (CMC's rule; it counts against code quality).
 
+## Solana DEX Pulse — Long Tail (Dec 2026 — Analytics, Data & Media track)
+
+Screen 7 ("SOLANA DEX PULSE") is the new CoinGecko integration, built for the
+**Long Tail: a CoinGecko API Hackathon on Solana** (Superteam Earn,
+1–15 Dec 2026; submissions close 15 Dec 23:59 UTC). It is new and clearly
+identified: the pre-existing app is otherwise unchanged, and the DEX Pulse
+code lives in `src/dex-pulse-source.ts` (+ `src/dex-pulse-fixture.ts`).
+
+- **Endpoint used (one GET per refresh):**
+  `GET /onchain/networks/solana/trending_pools?include=base_token,dex&page=1`
+  → top 3 trending Solana pools by 24h volume, each with base-token price
+  (`base_token_price_usd`), 24h change (`price_change_percentage.h24`) and
+  24h volume (`volume_usd.h24`); the base-token symbol comes from the
+  `included` tokens. Stablecoin / wrapped-token base pools are excluded —
+  the screen is the long tail, not majors. The screen carries the
+  CoinGecko attribution ("Data: CoinGecko") under the pools, as the
+  hackathon rules require wherever the data is shown.
+- **What the API made possible:** onchain Solana DEX data no other source
+  in the app has — Kraken/CoinGecko prices cover majors, Farside covers
+  ETF flows, CMC covers market totals; only CoinGecko onchain shows what
+  is actually moving on Solana DEXs right now, in a form that fits a
+  576×288 glance (3 pools, price + 24h change each).
+- **How Solana is used:** Solana onchain data — trending DEX pools on
+  Solana, from CoinGecko's onchain API. No wallet connection, no signing,
+  no transactions (read-only).
+- **What was built from 1 Dec 2026 onwards (the new feature only):**
+  `src/dex-pulse-source.ts` (fetch + parse + format + the exact screen-7
+  text), `src/dex-pulse-fixture.ts` (clearly-labelled SAMPLE data for
+  layout demos), `test/dex-pulse.test.mjs` (13 tests), screen 7 wired into
+  `src/main.ts` (`SCREEN_COUNT` 6 → 7), `pro-api.coingecko.com` added to
+  the `app.json` network whitelist, `.env.example` + this section.
+  Everything else in the repo predates 1 Dec 2026 (Heads Up, Build with
+  CMC, ETHGlobal) and is not claimed as Long Tail work.
+- **API key (never committed):** the app is a static client-side bundle,
+  so the key is injected at build time via the Vite env var
+  `VITE_COINGECKO_API_KEY` (and optionally `VITE_COINGECKO_API_BASE` to
+  override the host, default `https://pro-api.coingecko.com`):
+  ```bash
+  VITE_COINGECKO_API_KEY=<your Analyst key> npm run build
+  ```
+  The free Analyst key comes from the Long Tail access form
+  (https://tally.so/r/4arjxO — claim by 12 Dec 2026 23:59 UTC, free until
+  31 Dec 2026). Without a key the DEX Pulse screen honestly shows
+  "Key not configured" — never invented data. **Do not commit a key to
+  this repo** (the hackathon rules disqualify leaked keys).
+  `VITE_DEX_PULSE_FIXTURE=1` renders the screen with the labelled SAMPLE
+  fixture instead of the live API — for layout demos only; the screen then
+  shows "SAMPLE DATA - demo only". Never ship a build with the fixture on.
+- **Tests:** `npm test` — 12 pass, 1 skipped (the live authenticated call,
+  which needs a real key; see below). Covers the documented CoinGecko
+  response shape, fixture parsing (USDC pool dropped despite the highest
+  volume), formatting, the key-header rule (Pro host →
+  `x-cg-pro-api-key`, public host → `x-cg-demo-api-key`), a local test
+  double asserting the exact endpoint + header, the exact screen-7 text,
+  and the live no-key 401.
+- **Verified 6 Dec 2026:** `npm run build` passes; `npm test` 12 pass /
+  1 skipped; `evenhub pack app.json dist` stamps `out.ehpk` (330,473
+  bytes). Live endpoint verified from the build VM: `GET
+  /onchain/networks/solana/trending_pools` without a key answers 401 on
+  both hosts (public host: "Requests without API key are not allowed for
+  this endpoint"; Pro host: "API Key Missing") — the endpoint, host and
+  auth scheme are confirmed reachable and correct. **Honest limits:** the
+  live call with a real Analyst key has NOT been verified yet — the key
+  was emailed to the owner and was not available to this build (Gmail not
+  connected here, no key in the repo or vault). The owner verifies it with
+  `VITE_COINGECKO_API_KEY=<key> npm test` (the skipped test then runs the
+  real call) and a keyed build before recording the demo video. The Even
+  simulator could not run in this VM on 6 Dec (its Linux binary needs
+  `libwebkit2gtk-4.1.so.0`, which is not installed here and cannot be
+  installed without sudo) — screen 7 is instead verified by the unit test
+  asserting its exact rendered text, the same approach used for the CMC
+  screen's test-double verification on 30 Nov.
+
 ## Run it
 
 ```bash
@@ -120,7 +199,11 @@ npx evenhub pack app.json dist   # produces the .ehpk for submission
 ```
 crypto-glance/
 ├── app.json            # Even Hub manifest (package id, network whitelist)
+├── .env.example        # build-time keys (placeholders only — never real keys)
 ├── src/main.ts         # all app logic: fetchers, screens, tap handling
+├── src/dex-pulse-source.ts   # Long Tail: Solana DEX Pulse (CoinGecko onchain)
+├── src/dex-pulse-fixture.ts  # Long Tail: labelled SAMPLE data (fixture mode only)
+├── test/dex-pulse.test.mjs   # Long Tail: 13 tests (node:test)
 ├── public/icon.png     # 24x24 greyscale app icon
 ├── index.html          # Vite entry
 └── package.json
@@ -159,6 +242,21 @@ crypto-glance/
 - **30 Nov 2026 — CoinMarketCap integration ("Build with CMC", Data and Visualisation track):** `src/cmc-source.ts` added; screen 5 ("CMC MARKET": total market cap, BTC dominance, top 3 gainers) wired into `main.ts`; `pro-api.coinmarketcap.com` + `sandbox-api.coinmarketcap.com` added to the `app.json` whitelist (permission description kept ≤300 chars for `evenhub pack`). `npm run build` passes (1.82s, `dist` stays 1.2 MB). Verified in the simulator against a local test double (`research_notes/hackathons-check-20261130-batch2/cmc-test-double.mjs`, documented CMC response shapes): console shows `cmc overview via CoinMarketCap`, refresh line `failed: etf-flow` only (cmc no longer failing); the stub logged both GETs with the `X-CMC_PRO_API_KEY` header present, and a Node unit check of the exact `fetchCMCOverview` code asserts mcap $3.12T, BTC dominance 58.4%, gainers RAIN +34.6% / BTW +23.8% / JST +13.0%, and USDT (+99% in the stub) correctly excluded — all pass. No-key build also verified: console shows `CMC key not configured (set VITE_CMC_API_KEY at build time)` and the app otherwise runs normally. **Honest limits:** the CMC sandbox host is unreachable from this VM (TLS completes, server closes with an empty reply — also confirmed with an OPTIONS probe), and the live production call has NOT been verified yet — it needs a real key, which only the owner can create (free CMC API account + email verification). `pro-api.coinmarketcap.com` was verified reachable (401 without a key, as expected) and CORS-clean for browser fetches (OPTIONS returns `Access-Control-Allow-Origin: *` including `X-CMC_PRO_API_KEY`), so the client-side call will work from the glasses WebView once the key is injected. `out.ehpk` repacked (327,495 bytes) from the no-key build — the key is never committed, per CMC's rules.
 
 - **4 Dec 2026 — Hedera screen 6 (ETHGlobal Day 2):** `npm run build` passes; app boots in the simulator (`[crypto-glance] ready`, console shows `hedera agent state via mirror node`, only the known `etf-flow` failure); 5 taps cycle to screen 6 with no errors. **Bug found + fixed:** the Tx line showed `Tx 3` — the mirror node returns tx IDs in dash form (`0.0.11607222-1796322561-846263613`), not the SDK `@` form, so `slice(indexOf('@'))` returned only the last character. Fixed with an exported `shortTxId()` helper (`src/hedera-agent-source.ts`, both forms handled, 5 cases checked in Node against the live mirror): screen 6 now renders `HEDERA AGENT / 991.6 HBAR / 284.2 SAUCE / Last: -- Tx @1796322561 / Updated … 6/6`. The `Last: --` is the designed fallback — `ledger.json` is only served when copied to `public/` at build time (the Day-1 ledger entry lives on the builder's laptop). Simulator screenshots stay solid green in this VM (framebuffer limitation, as before) — console logs + the Node check of the real module are the verification.
+
+- **6 Dec 2026 — Solana DEX Pulse screen 7 (Long Tail):** `npm run build`
+  passes; `npm test` 12 pass / 1 skipped (live authenticated call needs a
+  real key); `evenhub pack` stamps `out.ehpk` (330,473 bytes). Screen-7
+  text is unit-tested exactly (fixture: `BONK $0.0000123 +12.4%`, `WIF
+  $0.4567 -4.2%`, `POPCAT $0.000988 +27.8%`, "SAMPLE DATA - demo only").
+  Live no-key probe: the trending-pools endpoint answers 401 on both
+  hosts, confirming the endpoint + auth scheme. **Still to verify by the
+  owner:** the live call with the real Analyst key (`npm test` with
+  `VITE_COINGECKO_API_KEY` set) + a keyed build + demo video; the Even
+  simulator could not run in this VM (missing `libwebkit2gtk-4.1.so.0`).
+  Submission: Analytics, Data & Media track on Superteam Earn, due
+  15 Dec 2026 23:59 UTC (16 Dec 03:29 Tehran) — see
+  `~/workspace/hackathons/long-tail/submission.md` for the prepared texts
+  and exact steps.
 
 ## Submission checklist (for the owner — not done by the builder)
 
