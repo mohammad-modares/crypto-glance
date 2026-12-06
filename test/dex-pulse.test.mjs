@@ -40,7 +40,9 @@ execFileSync(
     '--moduleResolution', 'nodenext',
     '--skipLibCheck',
   ],
-  { cwd: repoRoot, stdio: 'pipe' },
+  // On Windows a .cmd shim cannot be spawned directly (EINVAL); it must
+  // run through cmd.exe, which is what shell: true does.
+  { cwd: repoRoot, stdio: 'pipe', shell: process.platform === 'win32' },
 )
 const src = await import(join(outDir, 'dex-pulse-source.js'))
 const fixtureMod = await import(join(outDir, 'dex-pulse-fixture.js'))
